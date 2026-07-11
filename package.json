@@ -1,0 +1,7 @@
+{
+  "scripts": {
+    "start": "node server.js",
+    "test": "node vision-self-test.js"
+  },
+  "private": true
+}

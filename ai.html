@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Vision Badminton Tracker</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell ai-page-shell">
+      <nav class="top-bar" aria-label="Page switching">
+        <a class="top-tab" href="index.html">Scoreboard</a>
+        <a class="top-tab active" href="ai.html" aria-current="page">AI Vision</a>
+        <a class="top-tab" href="rules.html">Badminton Rules</a>
+      </nav>
+
+      <section class="score-panel" aria-label="Match score controls">
+        <div class="brand-row">
+          <div>
+            <p class="eyebrow">Badminton Game Tracker</p>
+            <h1>AI Vision tracker.</h1>
+          </div>
+          <button id="resetMatch" class="icon-button danger" type="button" title="Reset match" aria-label="Reset match">
+            &#8634;
+          </button>
+        </div>
+
+        <div class="teams">
+          <article class="team active-server" id="teamA">
+            <label for="teamAName">Player A</label>
+            <input id="teamAName" value="Team A" maxlength="18" />
+            <strong id="scoreA">0</strong>
+          </article>
+          <article class="team" id="teamB">
+            <label for="teamBName">Player B</label>
+            <input id="teamBName" value="Team B" maxlength="18" />
+            <strong id="scoreB">0</strong>
+          </article>
+        </div>
+
+        <div class="status-strip">
+          <div>
+            <span>Server</span>
+            <strong id="serverLabel">Team A</strong>
+          </div>
+          <div>
+            <span>Correct side</span>
+            <strong id="serveSideLabel">Right</strong>
+          </div>
+          <div>
+            <span>Match point</span>
+            <strong id="matchPointLabel">No</strong>
+          </div>
+        </div>
+
+        <div class="controls-grid">
+          <fieldset>
+            <legend>Game Type</legend>
+            <div class="segmented">
+              <button class="selected" type="button" data-mode="singles">Singles</button>
+              <button type="button" data-mode="doubles">Doubles</button>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Serving From</legend>
+            <div class="segmented">
+              <button class="selected" type="button" data-declared-side="right">Right</button>
+              <button type="button" data-declared-side="left">Left</button>
+            </div>
+            <p id="serveSideHint" class="hint valid">Correct: serve from the right side.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Rally Winner</legend>
+            <div class="action-row">
+              <button id="pointA" type="button">Team A +1</button>
+              <button id="pointB" type="button">Team B +1</button>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Fault</legend>
+            <select id="faultType">
+              <option value="service fault">Service fault</option>
+              <option value="net touch">Net touch</option>
+              <option value="double hit">Double hit</option>
+              <option value="out">Shuttle out</option>
+              <option value="wrong service court">Wrong service court</option>
+            </select>
+            <div class="action-row">
+              <button id="faultA" type="button">Fault on A</button>
+              <button id="faultB" type="button">Fault on B</button>
+            </div>
+          </fieldset>
+        </div>
+      </section>
+
+      <section class="vision-panel vision-page-panel" aria-label="AI shuttle tracker">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">AI Vision</p>
+            <h2>Shuttle tracking</h2>
+          </div>
+          <span id="aiStatus" class="ai-status idle">Idle</span>
+        </div>
+
+        <div class="vision-grid">
+          <div class="video-stage" id="videoStage">
+            <video id="cameraFeed" playsinline muted autoplay></video>
+            <canvas id="visionCanvas" aria-label="AI tracking overlay"></canvas>
+            <div id="videoEmpty" class="video-empty">
+              <strong>No video</strong>
+              <span>Camera or match clip</span>
+            </div>
+          </div>
+
+          <div class="vision-controls">
+            <div class="tool-row">
+              <button id="startCamera" type="button">Camera</button>
+              <label class="file-button" for="videoFile" role="button" tabindex="0">Clip</label>
+              <input id="videoFile" type="file" accept="video/*" />
+              <button id="toggleTracking" type="button">Start AI</button>
+            </div>
+
+            <div class="clip-url-row" aria-label="Online clip loader">
+              <input id="videoUrl" type="url" inputmode="url" placeholder="Paste direct video URL (.mp4 / .webm)" aria-label="Online video URL" />
+              <button id="loadVideoUrl" type="button">Load URL</button>
+            </div>
+            <p id="clipSourceHint" class="source-hint">Direct video links can validate online clips; if a site blocks frame access, download the clip and use Clip.</p>
+
+            <div class="tool-row">
+              <button id="calibrateCourt" type="button">Calibrate</button>
+              <button id="lockBirdie" type="button">Lock birdie</button>
+              <button id="clearCalibration" type="button">Reset court</button>
+            </div>
+
+            <div class="tool-row distraction-tools">
+              <button id="maskDistraction" type="button">Mask distraction</button>
+              <button id="maskCurrentTarget" type="button">Not the birdie</button>
+              <button id="undoDistraction" type="button">Undo mask</button>
+            </div>
+
+            <div class="venue-setup-card" aria-live="polite">
+              <div class="venue-setup-head">
+                <label for="venueName">Venue profile</label>
+                <strong id="setupQuality">Not calibrated</strong>
+              </div>
+              <input id="venueName" type="text" maxlength="40" value="Home court" aria-label="Venue profile name" />
+              <div class="venue-setup-actions">
+                <button id="scanLights" type="button">Learn lights</button>
+                <button id="saveSetup" type="button">Save setup</button>
+                <button id="loadSetup" type="button">Load saved</button>
+                <button id="clearSavedSetup" type="button">Forget</button>
+              </div>
+              <p id="setupHint">Calibrate the four court corners, then scan an empty court to learn fixed lights.</p>
+            </div>
+
+            <div class="birdie-lock-card" aria-live="polite">
+              <div>
+                <span>Birdie target</span>
+                <strong id="birdieLockStatus">Auto acquire</strong>
+              </div>
+              <p id="birdieTrackingHint">For best results, pause on a clear frame and lock the actual birdie.</p>
+            </div>
+
+            <div class="camera-health-card" aria-live="polite">
+              <div class="camera-health-head">
+                <span>Camera setup</span>
+                <button id="visionCheck" type="button">Run vision check</button>
+              </div>
+              <div class="camera-health-metrics">
+                <div><span>Stability</span><strong id="cameraStability">Waiting</strong></div>
+                <div><span>Exposure</span><strong id="cameraExposure">Waiting</strong></div>
+                <div><span>Analysis</span><strong id="cameraFps">-- fps</strong></div>
+                <div><span>Temporal</span><strong id="temporalFilter">Learning</strong></div>
+                <div><span>Search area</span><strong id="searchArea">Full frame</strong></div>
+                <div><span>SmartCourt</span><strong id="smartCourtReadiness">Setup</strong></div>
+              </div>
+              <p id="visionCheckStatus">The tracker pauses during camera shake and sudden lighting changes.</p>
+            </div>
+
+            <fieldset class="compact-field">
+              <legend>Last Hit</legend>
+              <div class="segmented">
+                <button class="selected" type="button" data-ai-hitter="0">Team A</button>
+                <button type="button" data-ai-hitter="1">Team B</button>
+              </div>
+            </fieldset>
+
+            <label class="switch-row">
+              <input id="teamANearSide" type="checkbox" checked />
+              <span>Team A near side</span>
+            </label>
+
+            <label class="switch-row">
+              <input id="autoScoreAi" type="checkbox" checked />
+              <span>Auto-score verified calls only</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="vision-metrics">
+          <div>
+            <span>Call</span>
+            <strong id="aiCall">Waiting</strong>
+          </div>
+          <div>
+            <span>Call confidence</span>
+            <strong id="aiConfidence">--</strong>
+          </div>
+          <div>
+            <span>Birdie track</span>
+            <strong id="birdieTrackQuality">Not locked</strong>
+          </div>
+          <div>
+            <span>Birdie proof</span>
+            <strong id="birdieProof">Waiting</strong>
+          </div>
+          <div>
+            <span>Track state</span>
+            <strong id="trackingState">Searching</strong>
+          </div>
+          <div>
+            <span>Identity</span>
+            <strong id="identityState">Waiting</strong>
+          </div>
+          <div>
+            <span>Player zones</span>
+            <strong id="playerZones">Waiting</strong>
+          </div>
+          <div>
+            <span>Shuttle shape</span>
+            <strong id="shuttleShape">Waiting</strong>
+          </div>
+          <div>
+            <span>Shuttle condition</span>
+            <strong id="shuttleCondition">Unknown</strong>
+          </div>
+          <div>
+            <span>Rejection audit</span>
+            <strong id="falsePositiveAudit">Clean</strong>
+          </div>
+          <div>
+            <span>Landing</span>
+            <strong id="aiLanding">--</strong>
+          </div>
+        </div>
+
+        <section id="callReview" class="call-review hidden" aria-label="AI line call review">
+          <div class="call-review-head">
+            <div>
+              <span>Review desk</span>
+              <strong id="reviewVerdict">Awaiting call</strong>
+            </div>
+            <span id="reviewTier" class="review-tier">Pending</span>
+          </div>
+          <p id="reviewReason">Uncertain calls wait here instead of changing the score.</p>
+          <div id="callEvidencePackage" class="call-evidence-package" aria-label="AI call evidence package">
+            <div class="evidence-package-empty">Birdie tracking evidence will appear with the next call.</div>
+          </div>
+          <div class="evidence-strip">
+            <figure>
+              <img id="evidenceBefore" alt="Frame before the shuttle landing" />
+              <figcaption>Before</figcaption>
+            </figure>
+            <figure>
+              <img id="evidenceImpact" alt="Frame at the detected shuttle landing" />
+              <figcaption>Landing</figcaption>
+            </figure>
+            <figure>
+              <img id="evidenceAfter" alt="Frame after the shuttle landing" />
+              <figcaption>After</figcaption>
+            </figure>
+          </div>
+          <div class="review-actions">
+            <button id="acceptAiCall" type="button">Accept & score</button>
+            <button id="overturnAiCall" type="button">Overturn & score</button>
+            <button id="replayAiCall" type="button">Replay event</button>
+            <button id="dismissAiCall" type="button">Dismiss</button>
+          </div>
+          <div class="challenge-desk" aria-live="polite">
+            <div>
+              <span>Player challenge</span>
+              <strong id="challengeStatus">Each side starts with 2 challenges.</strong>
+            </div>
+            <div class="challenge-actions">
+              <button id="challengeAiA" type="button">Team A challenge (2)</button>
+              <button id="challengeAiB" type="button">Team B challenge (2)</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="action-row ai-actions">
+          <button id="askOpenAi" type="button">ChatGPT call</button>
+          <button id="applyAiCall" type="button" disabled>Apply AI call</button>
+          <button id="clearAiCall" type="button">Clear AI call</button>
+        </div>
+
+        <section class="validation-lab" aria-label="Real clip birdie validation">
+          <div class="panel-head compact">
+            <div>
+              <p class="eyebrow">Validation Lab</p>
+              <h2>Prove it is tracking the birdie</h2>
+            </div>
+            <strong id="validationGrade" class="validation-grade">Needs samples</strong>
+          </div>
+          <p id="validationStatus">Load a real clip, run tracking, then label frames where the tracker is right, fooled, or missing the birdie.</p>
+          <div class="validation-metrics" aria-label="Birdie validation metrics">
+            <div><span>Samples</span><strong id="validationSamples">0</strong></div>
+            <div><span>Real footage</span><strong id="validationRealSamples">0/8</strong></div>
+            <div><span>Frame proof</span><strong id="validationFrameEvidence">0/8</strong></div>
+            <div><span>Proof quality</span><strong id="validationProofQuality">0/6</strong></div>
+            <div><span>Track proof</span><strong id="validationTrackProof">0/6</strong></div>
+            <div><span>Rally spread</span><strong id="validationDiversity">0/3</strong></div>
+            <div><span>Proof gates</span><strong id="validationProofGates">0/8</strong></div>
+            <div><span>Birdie hit rate</span><strong id="validationHitRate">--</strong></div>
+            <div><span>False targets</span><strong id="validationFalseTargets">0</strong></div>
+            <div><span>Misses</span><strong id="validationMisses">0</strong></div>
+            <div><span>Worn samples</span><strong id="validationWornSamples">0</strong></div>
+          </div>
+          <div id="validationRecommendations" class="validation-recommendations" aria-label="Validation recommendations"></div>
+          <div id="validationSampleLog" class="validation-sample-log" aria-label="Validation sample proof log">
+            <p>No validation samples yet.</p>
+          </div>
+          <div class="validation-condition-tags" aria-label="Shuttle condition tags">
+            <span id="validationConditionTagHint">Optional: tag the current shuttle before saving birdie samples.</span>
+            <button id="tagMissingFeather" type="button" aria-pressed="false">Missing feather</button>
+            <button id="tagRuffledFeathers" type="button" aria-pressed="false">Ruffled feathers</button>
+          </div>
+          <div class="clip-review-controls" aria-label="Clip frame review controls">
+            <button id="reviewStepBack" type="button" disabled>&larr; 1 frame</button>
+            <button id="reviewAnalyzeFrame" type="button" disabled>Analyze frame</button>
+            <button id="reviewUseSuggestion" type="button" disabled>Use suggestion</button>
+            <button id="reviewPlayPause" type="button" disabled>Play</button>
+            <button id="reviewStepForward" type="button" disabled>1 frame &rarr;</button>
+            <label class="review-speed-control" for="reviewSpeed">
+              <span>Speed</span>
+              <select id="reviewSpeed" disabled>
+                <option value="0.25">0.25x</option>
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1x</option>
+                <option value="2">2x</option>
+              </select>
+            </label>
+            <span id="reviewFrameTime">No clip loaded</span>
+          </div>
+          <p id="reviewFrameVerdict" class="review-frame-verdict">Analyze a paused frame to get a birdie-vs-light suggestion.</p>
+          <div class="validation-actions">
+            <button id="validateBirdieTracked" type="button">Birdie tracked</button>
+            <button id="validateMissedBirdie" type="button">Missed birdie</button>
+            <button id="correctMissedBirdie" type="button" disabled>Click missed birdie</button>
+            <button id="validateFalseLight" type="button">False light / glare</button>
+            <button id="validateFalseGear" type="button">False gear / racket</button>
+            <button id="maskValidationTargets" type="button" disabled>Mask false targets</button>
+            <button id="exportValidation" type="button" disabled>Export validation</button>
+            <button id="clearValidation" type="button" disabled>Clear samples</button>
+          </div>
+        </section>
+
+        <section class="match-studio" aria-label="Match recording and instant replay">
+          <div class="panel-head compact">
+            <div>
+              <p class="eyebrow">Match Studio</p>
+              <h2>Record & review</h2>
+            </div>
+            <div class="recording-readout">
+              <span id="recordingStatus" class="recording-status">Ready</span>
+              <strong id="recordingTimer">00:00</strong>
+            </div>
+          </div>
+
+          <div class="match-studio-controls">
+            <button id="recordMatch" type="button">Record match</button>
+            <button id="stopRecording" type="button" disabled>Stop & review</button>
+            <button id="replayLast" type="button" disabled>Replay last</button>
+            <button id="downloadRecording" type="button" disabled>Download video</button>
+            <button id="exportMatch" type="button" disabled>Export report</button>
+            <button id="saveMatch" type="button" disabled>Save match</button>
+            <button id="highlightReel" type="button" disabled>Play highlights</button>
+          </div>
+
+          <div class="production-options">
+            <div class="quick-tags" aria-label="Quick video tags">
+              <span>Quick tag</span>
+              <button type="button" data-match-tag="Great rally">Great rally</button>
+              <button type="button" data-match-tag="Smash">Smash</button>
+              <button type="button" data-match-tag="Review">Review</button>
+            </div>
+            <label class="broadcast-toggle">
+              <input id="broadcastOverlay" type="checkbox" checked />
+              <span>Record broadcast scoreboard and birdie graphics</span>
+              <strong id="productionMode">Broadcast ready</strong>
+            </label>
+          </div>
+
+          <div id="matchTimeline" class="match-timeline" aria-label="Match event timeline">
+            <div class="timeline-track"></div>
+            <div id="matchTimelineMarkers" class="timeline-markers"></div>
+            <div id="matchTimelineCursor" class="timeline-cursor"></div>
+          </div>
+
+          <div class="session-metrics" aria-label="Match session statistics">
+            <div><span>Points</span><strong id="sessionPoints">0</strong></div>
+            <div><span>Reviews</span><strong id="sessionCalls">0</strong></div>
+            <div><span>Highlights</span><strong id="sessionHighlights">0</strong></div>
+            <div><span>Point pace</span><strong id="sessionPace">--</strong></div>
+            <div><span>Tracked shots</span><strong id="sessionShots">0</strong></div>
+            <div><span>Longest rally</span><strong id="sessionLongestRally">0 shots</strong></div>
+            <div><span>Fastest shot</span><strong id="sessionFastestShot">--</strong></div>
+            <div><span>Top shot</span><strong id="sessionTopShot">--</strong></div>
+            <div><span>Avg rally</span><strong id="sessionAvgRally">--</strong></div>
+          </div>
+
+          <div class="shot-intelligence" aria-label="Automatic badminton shot breakdown">
+            <div class="shot-intelligence-head">
+              <span>Shot intelligence</span>
+              <strong>Automatic flight classification</strong>
+            </div>
+            <div id="shotMix" class="shot-mix">
+              <p>Track a rally to build its shot profile.</p>
+            </div>
+          </div>
+
+          <ol id="matchEvents" class="match-events">
+            <li>No synchronized events yet. Record a match or load a clip, then score or add tags.</li>
+          </ol>
+
+          <div class="library-head">
+            <div>
+              <span>On-demand library</span>
+              <strong>Saved matches</strong>
+            </div>
+            <small id="libraryStatus">Stored privately in this browser.</small>
+          </div>
+          <div id="matchLibrary" class="match-library">
+            <p>No saved matches yet.</p>
+          </div>
+        </section>
+
+        <div class="panel-head compact vision-court-head">
+          <div>
+            <p class="eyebrow">Line Judge</p>
+            <h2>AI court map</h2>
+          </div>
+          <div class="toggles" aria-label="Line check settings">
+            <label><input id="serveCheck" type="checkbox" /> Serve</label>
+            <label><input id="nearSide" type="checkbox" checked /> Near side</label>
+          </div>
+        </div>
+
+        <div class="court-wrap vision-court-wrap">
+          <div id="court" class="court singles" role="button" tabindex="0" aria-label="Clickable badminton court">
+            <div class="net"></div>
+            <div class="line center-long"></div>
+            <div class="line center-short top"></div>
+            <div class="line center-short bottom"></div>
+            <div class="line singles-left"></div>
+            <div class="line singles-right"></div>
+            <div class="line service top"></div>
+            <div class="line service bottom"></div>
+            <div class="line doubles-service top"></div>
+            <div class="line doubles-service bottom"></div>
+            <div id="landingHistory" class="landing-history" aria-hidden="true"></div>
+            <div id="landingMarker" class="landing-marker hidden" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div id="lineResult" class="line-result">
+          <strong>Awaiting landing mark</strong>
+          <span>AI landings and manual taps use the active rally or serve boundary.</span>
+        </div>
+      </section>
+
+      <section class="assist-panel" aria-label="Match assistant">
+        <div class="panel-head compact">
+          <div>
+            <p class="eyebrow">Assistant</p>
+            <h2>AI calls & history</h2>
+          </div>
+          <button id="undo" class="icon-button" type="button" title="Undo last call" aria-label="Undo last call">&#8630;</button>
+        </div>
+        <ol id="log" class="log"></ol>
+      </section>
+    </main>
+
+    <script src="script.js"></script>
+  </body>
+</html>

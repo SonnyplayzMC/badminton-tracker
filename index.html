@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Badminton Game Tracker</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <nav class="top-bar" aria-label="Page switching">
+        <a class="top-tab active" href="index.html" aria-current="page">Scoreboard</a>
+        <a class="top-tab" href="ai.html">AI Vision</a>
+        <a class="top-tab" href="rules.html">Badminton Rules</a>
+      </nav>
+
+      <section class="score-panel" aria-label="Match score controls">
+        <div class="brand-row">
+          <div>
+            <p class="eyebrow">Badminton Game Tracker</p>
+            <h1>Score, serve, line call.</h1>
+          </div>
+          <button id="resetMatch" class="icon-button danger" type="button" title="Reset match" aria-label="Reset match">
+            &#8634;
+          </button>
+        </div>
+
+        <div class="teams">
+          <article class="team active-server" id="teamA">
+            <label for="teamAName">Player A</label>
+            <input id="teamAName" value="Team A" maxlength="18" />
+            <strong id="scoreA">0</strong>
+          </article>
+          <article class="team" id="teamB">
+            <label for="teamBName">Player B</label>
+            <input id="teamBName" value="Team B" maxlength="18" />
+            <strong id="scoreB">0</strong>
+          </article>
+        </div>
+
+        <div class="status-strip">
+          <div>
+            <span>Server</span>
+            <strong id="serverLabel">Team A</strong>
+          </div>
+          <div>
+            <span>Correct side</span>
+            <strong id="serveSideLabel">Right</strong>
+          </div>
+          <div>
+            <span>Match point</span>
+            <strong id="matchPointLabel">No</strong>
+          </div>
+        </div>
+
+        <div class="controls-grid">
+          <fieldset>
+            <legend>Game Type</legend>
+            <div class="segmented">
+              <button class="selected" type="button" data-mode="singles">Singles</button>
+              <button type="button" data-mode="doubles">Doubles</button>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Serving From</legend>
+            <div class="segmented">
+              <button class="selected" type="button" data-declared-side="right">Right</button>
+              <button type="button" data-declared-side="left">Left</button>
+            </div>
+            <p id="serveSideHint" class="hint valid">Correct: serve from the right side.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Rally Winner</legend>
+            <div class="action-row">
+              <button id="pointA" type="button">Team A +1</button>
+              <button id="pointB" type="button">Team B +1</button>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Fault</legend>
+            <select id="faultType">
+              <option value="service fault">Service fault</option>
+              <option value="net touch">Net touch</option>
+              <option value="double hit">Double hit</option>
+              <option value="out">Shuttle out</option>
+              <option value="wrong service court">Wrong service court</option>
+            </select>
+            <div class="action-row">
+              <button id="faultA" type="button">Fault on A</button>
+              <button id="faultB" type="button">Fault on B</button>
+            </div>
+          </fieldset>
+        </div>
+      </section>
+
+      <section class="court-panel" aria-label="Interactive court checker">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">Line Judge</p>
+            <h2>Tap where the shuttle landed</h2>
+          </div>
+          <div class="toggles" aria-label="Line check settings">
+            <label><input id="serveCheck" type="checkbox" /> Serve</label>
+            <label><input id="nearSide" type="checkbox" checked /> Near side</label>
+          </div>
+        </div>
+
+        <div class="court-wrap">
+          <div id="court" class="court singles" role="button" tabindex="0" aria-label="Clickable badminton court">
+            <div class="net"></div>
+            <div class="line center-long"></div>
+            <div class="line center-short top"></div>
+            <div class="line center-short bottom"></div>
+            <div class="line singles-left"></div>
+            <div class="line singles-right"></div>
+            <div class="line service top"></div>
+            <div class="line service bottom"></div>
+            <div class="line doubles-service top"></div>
+            <div class="line doubles-service bottom"></div>
+            <div id="landingMarker" class="landing-marker hidden" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div id="lineResult" class="line-result">
+          <strong>Awaiting landing mark</strong>
+          <span>Normal rallies use the full legal court. Serve checks use the correct diagonal service box.</span>
+        </div>
+
+      </section>
+
+      <section class="assist-panel" aria-label="Match assistant">
+        <div class="panel-head compact">
+          <div>
+            <p class="eyebrow">Assistant</p>
+            <h2>Calls & history</h2>
+          </div>
+          <button id="undo" class="icon-button" type="button" title="Undo last call" aria-label="Undo last call">&#8630;</button>
+        </div>
+        <ol id="log" class="log"></ol>
+      </section>
+    </main>
+
+    <script src="script.js"></script>
+  </body>
+</html>
