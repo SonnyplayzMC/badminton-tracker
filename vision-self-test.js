@@ -181,7 +181,11 @@ sandbox.window = {
 sandbox.globalThis = sandbox;
 
 const scriptPath = path.join(__dirname, "script.js");
-const source = `${fs.readFileSync(scriptPath, "utf8")}
+const scoringPolicyPath = path.join(__dirname, "scoring-policy.js");
+const latestOperationPath = path.join(__dirname, "latest-operation.js");
+const source = `${fs.readFileSync(scoringPolicyPath, "utf8")}
+${fs.readFileSync(latestOperationPath, "utf8")}
+${fs.readFileSync(scriptPath, "utf8")}
 runVisionCheck();
 globalThis.__visionResult = JSON.parse(JSON.stringify(state.ai.visionCheck.result));`;
 

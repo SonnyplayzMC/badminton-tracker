@@ -3,14 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Vision Badminton Tracker</title>
+    <title>Vision Lab Badminton Tracker</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main class="app-shell ai-page-shell">
       <nav class="top-bar" aria-label="Page switching">
         <a class="top-tab" href="index.html">Scoreboard</a>
-        <a class="top-tab active" href="ai.html" aria-current="page">AI Vision</a>
+        <a class="top-tab active" href="ai.html" aria-current="page">Vision Lab</a>
+        <a class="top-tab" href="analyze.html">Video Analyzer</a>
         <a class="top-tab" href="rules.html">Badminton Rules</a>
       </nav>
 
@@ -18,7 +19,8 @@
         <div class="brand-row">
           <div>
             <p class="eyebrow">Badminton Game Tracker</p>
-            <h1>AI Vision tracker.</h1>
+            <h1>Camera and tracking lab.</h1>
+            <p class="source-hint">The local tracker is experimental. Use Demo feed for plumbing only; prove accuracy with real labeled clips.</p>
           </div>
           <button id="resetMatch" class="icon-button danger" type="button" title="Reset match" aria-label="Reset match">
             &#8634;
@@ -96,11 +98,11 @@
         </div>
       </section>
 
-      <section class="vision-panel vision-page-panel" aria-label="AI shuttle tracker">
+      <section class="vision-panel vision-page-panel" aria-label="Experimental local shuttle tracker">
         <div class="panel-head">
           <div>
-            <p class="eyebrow">AI Vision</p>
-            <h2>Shuttle tracking</h2>
+            <p class="eyebrow">Vision Lab</p>
+            <h2>Local shuttle tracker (experimental)</h2>
           </div>
           <span id="aiStatus" class="ai-status idle">Idle</span>
         </div>
@@ -118,9 +120,10 @@
           <div class="vision-controls">
             <div class="tool-row">
               <button id="startCamera" type="button">Camera</button>
+              <button id="startDemoCamera" type="button">Demo feed</button>
               <label class="file-button" for="videoFile" role="button" tabindex="0">Clip</label>
               <input id="videoFile" type="file" accept="video/*" />
-              <button id="toggleTracking" type="button">Start AI</button>
+              <button id="toggleTracking" type="button">Start tracker</button>
             </div>
 
             <div class="clip-url-row" aria-label="Online clip loader">
@@ -194,8 +197,8 @@
             </label>
 
             <label class="switch-row">
-              <input id="autoScoreAi" type="checkbox" checked />
-              <span>Auto-score verified calls only</span>
+              <input id="autoScoreAi" type="checkbox" disabled />
+              <span>Auto-score disabled pending real-video evaluation</span>
             </label>
           </div>
         </div>
@@ -247,7 +250,7 @@
           </div>
         </div>
 
-        <section id="callReview" class="call-review hidden" aria-label="AI line call review">
+        <section id="callReview" class="call-review hidden" aria-label="Line call review">
           <div class="call-review-head">
             <div>
               <span>Review desk</span>
@@ -256,7 +259,7 @@
             <span id="reviewTier" class="review-tier">Pending</span>
           </div>
           <p id="reviewReason">Uncertain calls wait here instead of changing the score.</p>
-          <div id="callEvidencePackage" class="call-evidence-package" aria-label="AI call evidence package">
+          <div id="callEvidencePackage" class="call-evidence-package" aria-label="Call evidence package">
             <div class="evidence-package-empty">Birdie tracking evidence will appear with the next call.</div>
           </div>
           <div class="evidence-strip">
@@ -292,9 +295,9 @@
         </section>
 
         <div class="action-row ai-actions">
-          <button id="askOpenAi" type="button">ChatGPT call</button>
-          <button id="applyAiCall" type="button" disabled>Apply AI call</button>
-          <button id="clearAiCall" type="button">Clear AI call</button>
+          <button id="askOpenAi" type="button">Frame review</button>
+          <button id="applyAiCall" type="button" disabled>Apply call</button>
+          <button id="clearAiCall" type="button">Clear call</button>
         </div>
 
         <section class="validation-lab" aria-label="Real clip birdie validation">
@@ -441,7 +444,7 @@
         <div class="panel-head compact vision-court-head">
           <div>
             <p class="eyebrow">Line Judge</p>
-            <h2>AI court map</h2>
+            <h2>Tracker court map</h2>
           </div>
           <div class="toggles" aria-label="Line check settings">
             <label><input id="serveCheck" type="checkbox" /> Serve</label>
@@ -468,7 +471,7 @@
 
         <div id="lineResult" class="line-result">
           <strong>Awaiting landing mark</strong>
-          <span>AI landings and manual taps use the active rally or serve boundary.</span>
+          <span>Tracker suggestions and manual taps use the active rally or serve boundary.</span>
         </div>
       </section>
 
@@ -476,7 +479,7 @@
         <div class="panel-head compact">
           <div>
             <p class="eyebrow">Assistant</p>
-            <h2>AI calls & history</h2>
+            <h2>Calls & history</h2>
           </div>
           <button id="undo" class="icon-button" type="button" title="Undo last call" aria-label="Undo last call">&#8630;</button>
         </div>
@@ -484,6 +487,9 @@
       </section>
     </main>
 
+    <script src="scoring-policy.js"></script>
+    <script src="latest-operation.js"></script>
+    <script src="camera-controller.js"></script>
     <script src="script.js"></script>
   </body>
 </html>

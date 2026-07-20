@@ -1,7 +1,9 @@
 {
   "scripts": {
+    "setup:vision": "node scripts/setup-vision.js",
     "start": "node server.js",
-    "test": "node vision-self-test.js"
+    "test": "node --test test/*.test.js && npm run test:vision && node vision-self-test.js",
+    "test:vision": ".venv/bin/python -m unittest discover -s vision/tests -p 'test_*.py'"
   },
   "private": true
 }

@@ -40,7 +40,7 @@ const state = {
     challengePending: null
   },
   ai: {
-    autoScore: true,
+    autoScore: false,
     teamANearSide: true,
     review: {
       analyzeAfterSeek: false,
@@ -174,8 +174,10 @@ const state = {
     lastEvidenceAt: 0,
     stream: null,
     animationId: null,
+    animationKind: "none",
     openAi: {
       enabled: false,
+      mode: "disabled",
       model: "",
       judging: false
     }
@@ -203,6 +205,7 @@ const els = {
   visionCanvas: document.querySelector("#visionCanvas"),
   videoEmpty: document.querySelector("#videoEmpty"),
   startCamera: document.querySelector("#startCamera"),
+  startDemoCamera: document.querySelector("#startDemoCamera"),
   clipButton: document.querySelector(".file-button"),
   videoFile: document.querySelector("#videoFile"),
   videoUrl: document.querySelector("#videoUrl"),
@@ -336,6 +339,17 @@ const hasAi = Boolean(
   els.aiCall &&
   els.applyAiCall
 );
+
+const cameraController = hasAi && globalThis.CameraAccess?.CameraController
+  ? new globalThis.CameraAccess.CameraController({
+      isSecureContext: () => window.isSecureContext,
+      mediaDevices: navigator.mediaDevices,
+      video: els.cameraFeed
+    })
+  : null;
+const scoringPolicy = globalThis.ScoringPolicy;
+const sourceOperations = new globalThis.OperationGuard.LatestOperation();
+const frameReviewOperations = new globalThis.OperationGuard.LatestOperation();
 
 const shortServiceY = 0.354;
 const doublesLongServiceY = 0.076;
@@ -721,7 +735,7 @@ function renderRules() {
   ];
 
   if (hasAi) {
-    cards.push(["AI Vision", aiCallSummary()]);
+    cards.push(["Vision Lab", aiCallSummary()]);
     cards.push(["Challenges", `${teamName(0)} ${state.match.challenges[0]} · ${teamName(1)} ${state.match.challenges[1]}`]);
   }
 
@@ -736,22 +750,10 @@ function renderRules() {
 function renderLog() {
   els.log.innerHTML = state.log.length
     ? state.log.map(item => `<li>${escapeHtml(item)}</li>`).join("")
-    : `<li>No calls yet. Start with a rally point${hasAi ? ", court tap, or AI call" : " or court tap"}.</li>`;
+    : `<li>No calls yet. Start with a rally point${hasAi ? ", court tap, or tracker suggestion" : " or court tap"}.</li>`;
 }
 
 function callFlightProof(call, candidate = state.ai.lastCandidate) {
-  if (call?.source === "ChatGPT") {
-    return {
-      score: 1,
-      ready: true,
-      trajectoryReady: true,
-      continuityReady: true,
-      trackReady: true,
-      label: "External review",
-      detail: "review source supplies its own visual judgment"
-    };
-  }
-
   const quality = call?.quality || {};
   const trackQuality = evidenceNumber(quality.trackQuality, state.ai.trackQuality);
   const flightContinuity = evidenceNumber(
@@ -817,7 +819,7 @@ function callReviewTier(call) {
   const hasEvidence = Boolean(call.evidence?.impact);
   const calibrated = Boolean(quality.calibrated);
   const stable = quality.stable !== false;
-  const trackingStrong = Number(quality.trackQuality) >= 0.72 || call.source === "ChatGPT";
+  const trackingStrong = Number(quality.trackQuality) >= 0.72;
   const lineClear = quality.closeLine !== true && Number(quality.lineMargin) >= 0.025;
   const smartCourtReady = quality.smartCourtReady !== false;
   const flightProof = callFlightProof(call);
@@ -832,7 +834,7 @@ function callReviewTier(call) {
     lineClear &&
     smartCourtReady
   ) {
-    return { key: "verified", label: "Verified" };
+    return { key: "verified", label: "Experimental pass" };
   }
   if (call.confidence >= 0.78 && calibrated && stable && quality.closeLine !== true && smartCourtReady) {
     return { key: "strong", label: "Strong - review" };
@@ -844,11 +846,12 @@ function callReviewTier(call) {
 }
 
 function shouldAutoScoreCall(call) {
-  return Boolean(
-    state.ai.autoScore &&
-    !call.applied &&
-    callReviewTier(call).key === "verified"
-  );
+  return scoringPolicy.shouldAutoScoreCall({
+    source: call?.source,
+    tier: callReviewTier(call).key,
+    enabledByUser: state.ai.autoScore,
+    applied: Boolean(call?.applied)
+  });
 }
 
 function scoringTeamForCall(call) {
@@ -938,8 +941,8 @@ function reviewReason(call) {
   const reasons = [];
   if (!quality.calibrated) reasons.push("court is not calibrated");
   if (quality.stable === false) reasons.push("camera was unstable");
-  if (call.source !== "ChatGPT" && Number(quality.trackQuality) < 0.72) reasons.push("birdie lock was weak");
-  if (call.source !== "ChatGPT" && !flightProof.ready) reasons.push("shuttle flight proof is weak");
+  if (Number(quality.trackQuality) < 0.72) reasons.push("birdie lock was weak");
+  if (!flightProof.ready) reasons.push("shuttle flight proof is weak");
   if (!call.evidence?.impact) reasons.push("landing evidence is missing");
   if (quality.smartCourtReady === false) {
     const issueText = Array.isArray(quality.smartCourtIssues) && quality.smartCourtIssues.length
@@ -964,10 +967,10 @@ function reviewReason(call) {
     return call.reviewDecision === "overturned"
       ? "The detected verdict was overturned by review and the corrected point was applied."
       : call.autoApplied
-        ? "All verification gates passed, so the call was scored automatically."
+        ? "The experimental policy applied the call automatically."
         : "The call was accepted by review and the point was applied.";
   }
-  if (tier.key === "verified") return "All verification gates passed. Auto-score may safely apply this call.";
+  if (tier.key === "verified") return "Experimental eligibility checks passed. Human review is still required.";
   if (tier.key === "insufficient") {
     return `Do not score automatically${reasons.length ? `: ${reasons.join(", ")}` : ""}.`;
   }
@@ -1295,10 +1298,10 @@ function buildCallEvidencePackage(call, options = {}) {
           : "",
       wornShuttleNeedsValidation
         ? condition.missingFeatherScore >= 0.24 && !conditionCoverage.missingFeatherReady
-          ? "validate missing-feather shuttle examples before unattended auto-score"
+          ? "validate missing-feather shuttle examples before trusting unattended use"
           : condition.ruffledFeatherScore >= 0.24 && !conditionCoverage.ruffledFeatherReady
-            ? "validate ruffled-feather shuttle examples before unattended auto-score"
-            : "validate worn or ruffled shuttle examples before unattended auto-score"
+            ? "validate ruffled-feather shuttle examples before trusting unattended use"
+            : "validate worn or ruffled shuttle examples before trusting unattended use"
         : conditionCoverage.wornCoverageReady
           ? `${conditionCoverage.missingFeatherEvidence || 0} missing-feather and ${conditionCoverage.ruffledFeatherEvidence || 0} ruffled-fringe proofs ready`
           : "clean-shuttle validation path"
@@ -1843,6 +1846,10 @@ function releaseSourceUrl() {
 }
 
 function resetMatchSession(mode = "none") {
+  cancelFrameReview();
+  state.ai.lastCall = null;
+  state.ai.evidenceFrames = [];
+  state.ai.lastEvidenceAt = 0;
   if (state.match.timerId) clearInterval(state.match.timerId);
   stopHighlightReel();
   stopBroadcastComposition();
@@ -1932,7 +1939,11 @@ function summarizeShotEvents(shotEvents) {
 
 function renderMatchStudio() {
   if (!hasAi || !els.recordMatch) return;
-  const canRecord = Boolean(state.ai.stream && window.MediaRecorder);
+  const canRecord = Boolean(
+    state.ai.stream &&
+    window.MediaRecorder &&
+    scoringPolicy.canRecordSource(state.match.sourceMode)
+  );
   const hasReviewVideo = state.match.sourceMode === "clip" || state.match.sourceMode === "review";
   const hasEvents = state.match.events.length > 0;
   const currentTime = currentMatchTime();
@@ -1943,6 +1954,8 @@ function renderMatchStudio() {
   els.recordMatch.disabled = state.match.recording || !canRecord;
   els.recordMatch.title = canRecord
     ? "Record the live camera and synchronize match events."
+    : state.match.sourceMode === "demo"
+      ? "Synthetic demo footage cannot be recorded as match evidence."
     : window.MediaRecorder
       ? "Open the camera before recording."
       : "This browser does not support local match recording.";
@@ -2333,7 +2346,12 @@ function stopBroadcastComposition() {
 }
 
 function startMatchRecording() {
-  if (!state.ai.stream || state.match.recording || !window.MediaRecorder) {
+  if (
+    !state.ai.stream ||
+    state.match.recording ||
+    !window.MediaRecorder ||
+    !scoringPolicy.canRecordSource(state.match.sourceMode)
+  ) {
     setAiStatus("Open camera", "warn");
     return;
   }
@@ -2857,99 +2875,6 @@ function handleMatchLibraryClick(event) {
 function handleMatchEventClick(event) {
   const button = event.target.closest("[data-match-event]");
   if (button) seekToMatchEvent(button.dataset.matchEvent);
-}
-
-function cameraErrorMessage(error) {
-  const name = error?.name || "";
-
-  if (!window.isSecureContext) {
-    return {
-      status: "Use localhost",
-      title: "Camera locked",
-      detail: "Open AI Vision from localhost or HTTPS."
-    };
-  }
-
-  if (name === "NotAllowedError" || name === "SecurityError") {
-    return {
-      status: "Allow camera",
-      title: "Camera blocked",
-      detail: "Allow camera access in the browser."
-    };
-  }
-
-  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-    return {
-      status: "No camera",
-      title: "No camera found",
-      detail: "Connect or enable a camera."
-    };
-  }
-
-  if (name === "NotReadableError" || name === "TrackStartError") {
-    return {
-      status: "Camera busy",
-      title: "Camera busy",
-      detail: "Close other apps using the camera."
-    };
-  }
-
-  if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") {
-    return {
-      status: "Camera mismatch",
-      title: "Camera unavailable",
-      detail: "The selected camera settings are not available."
-    };
-  }
-
-  return {
-    status: "Camera error",
-    title: "Camera error",
-    detail: "Try the camera again or load a clip."
-  };
-}
-
-async function requestCameraStream() {
-  const attempts = [
-    {
-      video: {
-        facingMode: { ideal: "environment" },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
-        frameRate: { ideal: 60, min: 30 }
-      },
-      audio: false
-    },
-    {
-      video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 60 }
-      },
-      audio: false
-    },
-    {
-      video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 }
-      },
-      audio: false
-    },
-    { video: true, audio: false }
-  ];
-
-  let lastError = null;
-  for (const constraints of attempts) {
-    try {
-      return await navigator.mediaDevices.getUserMedia(constraints);
-    } catch (error) {
-      lastError = error;
-      if (error?.name === "NotAllowedError" || error?.name === "SecurityError") break;
-    }
-  }
-
-  throw lastError;
 }
 
 function calibrationAssessment(points) {
@@ -3535,8 +3460,10 @@ function renderAiControls() {
     button.classList.toggle("selected", Number(button.dataset.aiHitter) === state.ai.lastHitter);
   });
   els.autoScoreAi.checked = state.ai.autoScore;
+  els.autoScoreAi.disabled = true;
+  els.autoScoreAi.title = "Disabled until held-out real-video evaluation establishes line-judge accuracy.";
   els.teamANearSide.checked = state.ai.teamANearSide;
-  els.toggleTracking.textContent = state.ai.tracking ? "Stop AI" : "Start AI";
+  els.toggleTracking.textContent = state.ai.tracking ? "Stop tracker" : "Start tracker";
   els.calibrateCourt.textContent = state.ai.calibrating
     ? `Pick ${calibrationLabels[state.ai.calibration.length] || "done"}`
     : "Calibrate";
@@ -3559,11 +3486,21 @@ function renderAiControls() {
   els.videoStage.classList.toggle("mask-picking", state.ai.selectingDistraction);
   if (els.askOpenAi) {
     const noKey = !state.ai.openAi.enabled;
-    els.askOpenAi.textContent = state.ai.openAi.judging ? "Judging..." : "ChatGPT call";
-    els.askOpenAi.disabled = state.ai.openAi.judging || noKey || !hasVideoSource();
+    const mockMode = state.ai.openAi.mode === "mock";
+    const localCallReady = state.ai.lastCall?.source === "Local tracker";
+    els.askOpenAi.textContent = state.ai.openAi.judging
+      ? "Reviewing..."
+      : mockMode
+        ? "Copy local call (mock)"
+        : "OpenAI frame review";
+    els.askOpenAi.disabled = state.ai.openAi.judging || noKey || !hasVideoSource() || (mockMode && !localCallReady);
     els.askOpenAi.title = noKey
-      ? "Set OPENAI_API_KEY in .env, .env.local, or your shell."
-      : `Judge current frame with ${state.ai.openAi.model || "OpenAI"}.`;
+      ? "Enable mock mode, or set OPENAI_API_KEY for live mode."
+      : mockMode
+        ? localCallReady
+          ? "Free test double: copies the current local tracker call and makes no network request."
+          : "Wait for a local tracker line call. The mock does not inspect the video frame."
+        : `Review the current frame with ${state.ai.openAi.model || "OpenAI"}.`;
   }
   updateBirdieReadout(state.ai.trackQuality > 0 ? state.ai.lastCandidate : null);
   updateRejectionAuditReadout();
@@ -4425,7 +4362,7 @@ function validationSummary(samples = state.ai.validation?.samples || []) {
   let className = "";
   let recommendation = "Load a real clip and label at least 3 shuttle moments.";
   if (total >= 3 && realClipReady) {
-    grade = "Court validated";
+      grade = "Evidence complete (experimental)";
     className = "good";
     recommendation = "Real-clip validation looks strong enough for confident review.";
   } else if (total >= 3 && falseTargets >= Math.max(2, birdieTracked)) {
@@ -4646,14 +4583,14 @@ function validationProofDossier(samples = state.ai.validation?.samples || []) {
     },
     {
       key: "scoring-safety",
-      label: "Scoring safety",
+      label: "Review reliability",
       ready: Boolean(hitRateReady && falseTargetReady),
       current: summary.hitRate === null ? 0 : Math.round(summary.hitRate * 100),
       target: 82,
       detail: summary.hitRate === null
         ? `No birdie hit-rate proof yet; ${summary.falseTargets} false targets.`
         : `${Math.round(summary.hitRate * 100)}% hit rate; ${Math.round(summary.falseTargetRate * 100)}% false-target rate.`,
-      nextAction: "Reduce misses and false-target labels before trusting auto-score."
+      nextAction: "Reduce misses and false-target labels before trusting review suggestions."
     }
   ];
   const requiredReady = gates
@@ -5005,7 +4942,7 @@ function validationActionRecommendations(samples = state.ai.validation?.samples 
       {
         priority: summary.total >= 8 ? 86 : 66,
         className: summary.total >= 8 ? "warn" : "",
-        action: "Open a camera or clip and label real rallies before trusting unattended auto-score."
+        action: "Open a camera or clip and label real rallies before trusting unattended suggestions."
       }
     );
   }
@@ -5037,7 +4974,7 @@ function validationActionRecommendations(samples = state.ai.validation?.samples 
       {
         priority: sourceCoverage.realSourceReady ? 88 : 67,
         className: sourceCoverage.realSourceReady ? "warn" : "",
-        action: "Label clearer shuttle frames, relock the birdie, or mask glare/gear before trusting auto-score."
+        action: "Label clearer shuttle frames, relock the birdie, or mask glare/gear before trusting suggestions."
       }
     );
   }
@@ -5095,7 +5032,7 @@ function validationActionRecommendations(samples = state.ai.validation?.samples 
       "cooldown-active",
       "Tracker is cooling down a rejected target",
       `${activeCooldowns} just-rejected false target${activeCooldowns === 1 ? "" : "s"} will be avoided briefly while the shuttle reacquires.`,
-      { priority: 70, className: "warn", action: "Let tracking reacquire before making an auto-score call." }
+      { priority: 70, className: "warn", action: "Let tracking reacquire before making a line-call suggestion." }
     );
   }
 
@@ -5299,24 +5236,36 @@ function validationTrustSummary(samples = state.ai.validation?.samples || []) {
   if (summary.total > 0 && summary.birdieTracked === 0 && summary.falseTargets > 0) {
     issues.push("validation has no confirmed birdie tracks yet");
   }
-  if (provenSamples && !sourceCoverage.realSourceReady) {
+  if (!provenSamples) {
+    issues.push(`validation needs ${Math.max(0, 8 - summary.total)} more labeled real frames`);
+  }
+  if (!sourceCoverage.realSourceReady) {
     issues.push("validation needs real camera or clip samples");
   }
-  if (provenSamples && sourceCoverage.realSourceReady && !frameEvidenceCoverage.frameEvidenceReady) {
+  if (!frameEvidenceCoverage.frameEvidenceReady) {
     issues.push("validation needs distinct real frame evidence");
   }
-  if (provenSamples && sourceCoverage.realSourceReady && !proofQualityCoverage.proofQualityReady) {
+  if (!proofQualityCoverage.proofQualityReady) {
     issues.push("validation needs stronger birdie-vs-light proof");
   }
-  if (provenSamples && sourceCoverage.realSourceReady && !trackProofCoverage.trackProofReady) {
+  if (!trackProofCoverage.trackProofReady) {
     issues.push("validation needs multi-frame shuttle track proof");
   }
-  if (provenSamples && sourceCoverage.realSourceReady && !diversityCoverage.rallyDiversityReady) {
+  if (!diversityCoverage.rallyDiversityReady) {
     issues.push("validation needs diverse rally positions or times");
   }
 
-  const blocksAutoScore = issues.length > 0;
-  const trusted = Boolean(provenSamples && !blocksAutoScore && summary.realClipReady);
+  const trusted = scoringPolicy.isValidationEvidenceReady({
+    total: summary.total,
+    realClipReady: summary.realClipReady,
+    realSourceReady: sourceCoverage.realSourceReady,
+    frameEvidenceReady: frameEvidenceCoverage.frameEvidenceReady,
+    proofQualityReady: proofQualityCoverage.proofQualityReady,
+    trackProofReady: trackProofCoverage.trackProofReady,
+    diversityReady: diversityCoverage.rallyDiversityReady,
+    issues
+  });
+  const blocksAutoScore = !trusted;
   const label = trusted
     ? "Validated"
     : blocksAutoScore
@@ -5330,8 +5279,8 @@ function validationTrustSummary(samples = state.ai.validation?.samples || []) {
     label,
     trusted,
     blocksAutoScore,
-    canAutoScore: !blocksAutoScore,
-    scoreBonus: trusted ? 5 : sourceCoverage.realSamples >= 3 && frameEvidenceCoverage.frameEvidenceSamples >= 3 && proofQualityCoverage.strongProofSamples >= 3 && trackProofCoverage.multiFrameSamples >= 3 && !blocksAutoScore ? 2 : 0,
+    canAutoScore: trusted,
+    scoreBonus: trusted ? 5 : 0,
     issues
   };
 }
@@ -5404,6 +5353,12 @@ function recordValidationSample(label, options = {}) {
       }
     : null;
   const sampleId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  if (state.match.sourceMode === "demo") {
+    state.ai.validation.message = "Synthetic demo frames cannot be saved as real validation evidence.";
+    renderValidationLab();
+    return null;
+  }
 
   if (!options.allowNoVideo && !hasVideoSource()) {
     state.ai.validation.message = "Load a camera or clip before collecting validation samples.";
@@ -5545,7 +5500,7 @@ function renderValidationLab() {
   const proofDossier = validationProofDossier();
   const maskReadiness = validationMaskReadiness();
   const recommendations = validationActionRecommendations();
-  const hasSource = hasVideoSource();
+  const hasSource = hasVideoSource() && scoringPolicy.canCollectValidationFrom(state.match.sourceMode);
   const hasCandidate = Boolean(state.ai.lastCandidate);
   const correctingMiss = Boolean(state.ai.validation.correctingMissedBirdie);
   const maskSuggestion = maskReadiness.maskable
@@ -5554,6 +5509,10 @@ function renderValidationLab() {
   const correctionHint = correctingMiss
     ? "Click the missed birdie in the video to teach the tracker from the correction."
     : "";
+
+  if (state.match.sourceMode === "demo" && !state.ai.validation.message) {
+    state.ai.validation.message = "Demo feed proves plumbing only; load a real camera or clip to collect validation evidence.";
+  }
 
   els.validationGrade.textContent = summary.grade;
   els.validationGrade.className = `validation-grade ${summary.className}`;
@@ -5702,7 +5661,7 @@ function renderValidationLab() {
           key: "objective-proof-ready",
           className: "good",
           title: "Objective proof ready",
-          detail: "Real footage, birdie-vs-light, multi-frame tracking, scoring safety, and imperfect-shuttle gates are satisfied.",
+          detail: "Real footage, birdie-vs-light, multi-frame tracking, review-reliability, and imperfect-shuttle gates are satisfied.",
           action: ""
         }]
       : proofDossier.nextSteps.slice(0, 3).map(step => ({
@@ -6168,7 +6127,7 @@ function updateBirdieReadout(candidate = null) {
       els.birdieLockStatus.textContent = state.ai.tracking ? "Searching target" : "Target saved";
       els.birdieTrackingHint.textContent = state.ai.tracking
         ? "The birdie is temporarily hidden; trajectory search is still active."
-        : "Start AI to follow the locked birdie.";
+        : "Start the tracker to follow the locked birdie.";
       els.birdieTrackQuality.textContent = state.ai.tracking ? "Searching" : "Ready";
     }
     return;
@@ -6242,7 +6201,7 @@ function updateCameraHealth(force = false) {
       : "";
   const readiness = smartCourtReadiness();
   els.smartCourtReadiness.textContent = readiness.canAutoScore
-    ? `Ready ${readiness.score}%`
+    ? `Evidence ${readiness.score}%`
     : `${readiness.score}%`;
   els.smartCourtReadiness.className = readiness.canAutoScore
     ? "good"
@@ -6251,19 +6210,19 @@ function updateCameraHealth(force = false) {
       : "";
 
   if (state.ai.visionCheck.running) {
-    els.visionCheckStatus.textContent = "Testing shuttle texture, damaged/ruffled feather tolerance, acquisition proof, motion blur, player gear, racket sweeps, net tape, court-line rejection, tracker audit, real-clip validation trust, flight continuity, player zones, SmartCourt readiness, focused flight search, glare rejection, predicted-path recovery, scoring safety, and challenges...";
+    els.visionCheckStatus.textContent = "Running synthetic tracker logic checks. This does not test a real camera or real shuttle footage.";
     els.visionCheckStatus.className = "";
   } else if (state.ai.visionCheck.result) {
     const result = state.ai.visionCheck.result;
     els.visionCheckStatus.textContent = result.passed
-      ? "Vision check passed: shuttle texture, damaged/ruffled feather tolerance, acquisition proof, motion blur, player gear, racket sweeps, net tape, court-line rejection, tracker audit, real-clip validation trust, flight continuity, player zones, SmartCourt readiness, focused search, glare rejection, predicted-path recovery, safe scoring, and challenges."
+      ? "Synthetic logic check passed. No real camera, real shuttle footage, or line-judge accuracy was tested."
       : `Vision check needs attention: ${result.failures.join("; ")}.`;
     els.visionCheckStatus.className = result.passed ? "pass" : "fail";
   } else if (hasFrame && !stable) {
     els.visionCheckStatus.textContent = "Tracking paused briefly because most of the scene changed. Stabilize the camera.";
     els.visionCheckStatus.className = "fail";
   } else if (readiness.canAutoScore) {
-    els.visionCheckStatus.textContent = "SmartCourt ready: verified line calls may auto-score when they are safely away from the lines.";
+    els.visionCheckStatus.textContent = "Experimental evidence gates are complete. Human review remains required for every call.";
     els.visionCheckStatus.className = "pass";
   } else if (readiness.score > 0) {
     els.visionCheckStatus.textContent = `SmartCourt setup needs: ${readiness.issues.slice(0, 3).join(", ")}.`;
@@ -6610,38 +6569,111 @@ function handleMissedBirdieCorrectionClick(event) {
 }
 
 function resetAiCall() {
+  cancelFrameReview();
   state.ai.lastCall = null;
   renderAiCall();
 }
 
+function frameReviewContextKey() {
+  return [
+    state.match.sourceMode,
+    state.match.sessionId,
+    state.match.startedIso,
+    state.match.sourceUrl,
+    state.score.join("-"),
+    state.ai.lastHitter,
+    state.mode,
+    state.serveCheck
+  ].join("|");
+}
+
+function cancelFrameReview() {
+  frameReviewOperations.cancel();
+  state.ai.openAi.judging = false;
+}
+
+function invalidateVideoSource() {
+  sourceOperations.cancel();
+  cancelFrameReview();
+  state.ai.lastCall = null;
+  state.ai.evidenceFrames = [];
+  state.ai.lastEvidenceAt = 0;
+}
+
 function stopCameraStream() {
-  if (!state.ai.stream) return;
-  state.ai.stream.getTracks().forEach(track => track.stop());
+  invalidateVideoSource();
+  if (state.ai.tracking) stopTracking();
+  const activeStream = state.ai.stream;
+  const controlledStream = cameraController?.stream || null;
+  if (cameraController) {
+    cameraController.stop();
+  }
+  if (activeStream && activeStream !== controlledStream) {
+    if (globalThis.CameraAccess?.stopStream) globalThis.CameraAccess.stopStream(activeStream);
+    else activeStream.getTracks().forEach(track => track.stop());
+  }
+  if (els.cameraFeed?.srcObject === activeStream) els.cameraFeed.srcObject = null;
   state.ai.stream = null;
 }
 
 async function startCamera() {
   if (state.match.recording) return;
-  if (!window.isSecureContext) {
-    const message = cameraErrorMessage();
+  if (!cameraController) {
+    setAiStatus("No camera", "warn");
+    showVideoEmpty("Camera unavailable", "Reload the page, or use a browser with camera support.");
+    return;
+  }
+
+  setAiStatus("Opening camera", "live");
+  showVideoEmpty("Opening camera", "Waiting for permission.");
+  stopCameraStream();
+  const sourceOperation = sourceOperations.begin("camera");
+  const result = await cameraController.start();
+  if (result.stale || !sourceOperations.isCurrent(sourceOperation, "camera")) return;
+
+  if (!result.ok) {
+    state.ai.stream = null;
+    const message = result.error;
+    const diagnostic = message.name && message.name !== "Error" ? ` Browser error: ${message.name}.` : "";
     setAiStatus(message.status, "warn");
     showVideoEmpty(message.title, message.detail);
+    setClipSourceHint(`${message.detail}${diagnostic}`, "warn");
+    renderAiControls();
+    sourceOperations.finish(sourceOperation);
     return;
   }
 
-  if (!navigator.mediaDevices?.getUserMedia) {
-    setAiStatus("No camera", "warn");
-    showVideoEmpty("Camera unavailable", "Use a browser with camera support.");
+  sourceOperations.finish(sourceOperation);
+  releaseSourceUrl();
+  resetMatchSession("camera");
+  state.ai.review.lastVerdict = null;
+  state.ai.review.lastAnalyzedVideoTime = null;
+  state.ai.stream = result.stream;
+  setReviewPlaybackRate(1);
+  els.videoEmpty.classList.add("hidden");
+  setAiStatus("Camera live", "live");
+  setClipSourceHint("Camera feed is live. Next, press Start tracker. Use real rallies to build validation proof.");
+  resetBirdieProfile();
+  renderAiControls();
+}
+
+async function startDemoCamera() {
+  if (state.match.recording) return;
+  if (!globalThis.CameraAccess?.createDemoStream) {
+    setAiStatus("Demo unavailable", "warn");
     return;
   }
 
+  let stream = null;
+  let sourceOperation = null;
   try {
-    setAiStatus("Opening camera", "live");
-    showVideoEmpty("Opening camera", "Waiting for permission.");
+    setAiStatus("Starting demo", "live");
     stopCameraStream();
-    const stream = await requestCameraStream();
+    sourceOperation = sourceOperations.begin("demo");
     releaseSourceUrl();
-    resetMatchSession("camera");
+    const canvas = document.createElement("canvas");
+    stream = globalThis.CameraAccess.createDemoStream({ canvas });
+    resetMatchSession("demo");
     state.ai.review.lastVerdict = null;
     state.ai.review.lastAnalyzedVideoTime = null;
     state.ai.stream = stream;
@@ -6656,17 +6688,27 @@ async function startCamera() {
     els.cameraFeed.playsInline = true;
     setReviewPlaybackRate(1);
     await els.cameraFeed.play();
+    if (!sourceOperations.isCurrent(sourceOperation, "demo")) {
+      globalThis.CameraAccess.stopStream(stream);
+      if (state.ai.stream === stream) state.ai.stream = null;
+      if (els.cameraFeed.srcObject === stream) els.cameraFeed.srcObject = null;
+      return;
+    }
+    sourceOperations.finish(sourceOperation);
     els.videoEmpty.classList.add("hidden");
-    setAiStatus("Camera live", "live");
-    setClipSourceHint("Camera feed is live. Use real rallies to build validation proof.");
+    setAiStatus("Demo live", "live");
+    setClipSourceHint("Synthetic demo only. Press Start tracker to test plumbing; do not count this as real tracking evidence.", "warn");
     resetBirdieProfile();
     renderAiControls();
   } catch (error) {
-    stopCameraStream();
-    els.cameraFeed.srcObject = null;
-    const message = cameraErrorMessage(error);
-    setAiStatus(message.status, "warn");
-    showVideoEmpty(message.title, message.detail);
+    const isCurrentDemo = sourceOperations.isCurrent(sourceOperation, "demo");
+    if (stream) globalThis.CameraAccess.stopStream(stream);
+    if (state.ai.stream === stream) state.ai.stream = null;
+    if (els.cameraFeed.srcObject === stream) els.cameraFeed.srcObject = null;
+    if (!isCurrentDemo) return;
+    sourceOperations.cancel();
+    setAiStatus("Demo unavailable", "warn");
+    showVideoEmpty("Demo unavailable", error.message || "This browser cannot create a demo stream.");
     renderAiControls();
   }
 }
@@ -6696,7 +6738,7 @@ function loadVideoFile(event) {
   els.cameraFeed.play().catch(() => {});
   els.videoEmpty.classList.add("hidden");
   setAiStatus("Clip loaded", "live");
-  setClipSourceHint(`${file.name || "Local clip"} loaded. Run AI, then label birdie, glare, misses, and worn-shuttle moments.`);
+  setClipSourceHint(`${file.name || "Local clip"} loaded. Start the tracker, then label birdie, glare, misses, and worn-shuttle moments.`);
   resetBirdieProfile();
   renderAiControls();
 }
@@ -6753,7 +6795,7 @@ function loadVideoUrl() {
     directVideo ? "" : "warn"
   );
   if (state.ai.validation) {
-    state.ai.validation.message = "Online clip loaded. Run AI and label real birdie, false-target, miss, and worn-shuttle frames.";
+    state.ai.validation.message = "Online clip loaded. Start the tracker and label real birdie, false-target, miss, and worn-shuttle frames.";
   }
   resetBirdieProfile();
   renderAiControls();
@@ -6766,9 +6808,11 @@ async function loadOpenAiConfig() {
     const response = await fetch("/api/ai-config", { cache: "no-store" });
     const config = await response.json();
     state.ai.openAi.enabled = Boolean(config.enabled);
+    state.ai.openAi.mode = config.mode || "disabled";
     state.ai.openAi.model = config.model || "";
   } catch (error) {
     state.ai.openAi.enabled = false;
+    state.ai.openAi.mode = "disabled";
     state.ai.openAi.model = "";
   }
 
@@ -6877,8 +6921,9 @@ function openAiJudgeContext() {
     teamANearSide: state.ai.teamANearSide,
     hasCalibration: state.ai.calibration.length === 4,
     heuristicCandidate: compactCandidate(state.ai.lastCandidate),
-    heuristicCall: state.ai.lastCall
+    heuristicCall: state.ai.lastCall?.source === "Local tracker"
       ? {
+          source: state.ai.lastCall.source,
           call: state.ai.lastCall.isIn ? "in" : "out",
           confidence: Number(state.ai.lastCall.confidence.toFixed(3)),
           landing: {
@@ -6906,28 +6951,34 @@ function courtToDisplay(courtX, courtY) {
   };
 }
 
+function frameJudgeLabel() {
+  return state.ai.openAi.mode === "mock" ? "Mock" : "OpenAI";
+}
+
 function renderOpenAiLandingResult(call) {
   placeLandingMarker(call.x, call.y);
   const label = call.isIn ? "In" : "Out";
   const xText = `${Math.round(call.x * 100)}%`;
   const yText = `${Math.round(call.y * 100)}%`;
-  const detail = call.note || "Frame judged by ChatGPT.";
+  const judgeLabel = frameJudgeLabel();
+  const detail = call.note || `Frame reviewed by ${judgeLabel}.`;
   const marginText = call.quality?.lineMarginPercent <= 6
     ? ` Nearest line: ${call.quality.nearestLine}, ${call.quality.lineMarginPercent}% court margin.`
     : "";
   els.lineResult.className = `line-result ${call.isIn ? "in" : "out"}`;
   els.lineResult.innerHTML = `
-    <strong>ChatGPT: ${label}</strong>
+    <strong>${judgeLabel}: ${label}</strong>
     <span>${escapeHtml(detail)} Landing at ${xText} width and ${yText} length.${escapeHtml(marginText)}</span>
   `;
 }
 
 function applyOpenAiResult(result) {
+  const judgeLabel = frameJudgeLabel();
   if (!result || result.call === "unknown") {
     const reason = result?.reasoning ? `: ${result.reasoning}` : ".";
-    setAiStatus("ChatGPT unsure", "warn");
-    state.log.unshift(`ChatGPT was unsure${reason}`);
-    recordMatchEvent("call", "ChatGPT: Review needed", result?.reasoning || "The frame was not clear enough.");
+    setAiStatus(`${judgeLabel} unsure`, "warn");
+    state.log.unshift(`${judgeLabel} was unsure${reason}`);
+    recordMatchEvent("call", `${judgeLabel}: Review needed`, result?.reasoning || "The frame was not clear enough.");
     renderLog();
     return;
   }
@@ -6947,7 +6998,7 @@ function applyOpenAiResult(result) {
     isIn: result.call === "in",
     confidence: clamp(result.confidence ?? 0.5),
     applied: false,
-    source: "ChatGPT",
+    source: judgeLabel,
     note: result.reasoning || "",
     lastHitter: state.ai.lastHitter,
     matchTime: currentMatchTime(),
@@ -6970,12 +7021,12 @@ function applyOpenAiResult(result) {
 
   state.ai.lastCall = call;
   state.ai.lastCallAt = performance.now();
-  setAiStatus(call.isIn ? "ChatGPT called in" : "ChatGPT called out", call.isIn ? "live" : "warn");
+  setAiStatus(call.isIn ? `${judgeLabel} called in` : `${judgeLabel} called out`, call.isIn ? "live" : "warn");
   renderOpenAiLandingResult(call);
   const callEvent = recordMatchEvent(
     "call",
-    `ChatGPT: ${call.isIn ? "In" : "Out"}`,
-    call.note || "Frame judged by ChatGPT.",
+    `${judgeLabel}: ${call.isIn ? "In" : "Out"}`,
+    call.note || `Frame reviewed by ${judgeLabel}.`,
     {
       x: call.x,
       y: call.y,
@@ -7009,7 +7060,7 @@ async function requestOpenAiCall() {
   if (!hasAi || state.ai.openAi.judging) return;
 
   if (!state.ai.openAi.enabled) {
-    setAiStatus("No API key", "warn");
+    setAiStatus("Frame review off", "warn");
     return;
   }
 
@@ -7027,13 +7078,16 @@ async function requestOpenAiCall() {
   }
 
   state.ai.openAi.judging = true;
-  setAiStatus("ChatGPT judging", "live");
+  setAiStatus(`${frameJudgeLabel()} reviewing`, "live");
   renderAiControls();
+  const contextKey = frameReviewContextKey();
+  const operation = frameReviewOperations.begin(contextKey);
 
   try {
     const response = await fetch("/api/ai-judge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: operation.signal,
       body: JSON.stringify({
         imageDataUrl,
         context: openAiJudgeContext()
@@ -7045,14 +7099,19 @@ async function requestOpenAiCall() {
       throw new Error(data.error || `OpenAI request failed with ${response.status}.`);
     }
 
+    if (!frameReviewOperations.isCurrent(operation, frameReviewContextKey())) return;
     applyOpenAiResult(data.call);
   } catch (error) {
-    setAiStatus("ChatGPT error", "warn");
-    state.log.unshift(`ChatGPT error: ${error.message}`);
+    if (error.name === "AbortError" || !frameReviewOperations.isCurrent(operation, frameReviewContextKey())) return;
+    setAiStatus(`${frameJudgeLabel()} error`, "warn");
+    state.log.unshift(`${frameJudgeLabel()} error: ${error.message}`);
     renderLog();
   } finally {
-    state.ai.openAi.judging = false;
-    renderAiControls();
+    if (frameReviewOperations.current === operation) {
+      frameReviewOperations.finish(operation);
+      state.ai.openAi.judging = false;
+      renderAiControls();
+    }
   }
 }
 
@@ -10123,7 +10182,7 @@ function runVisionCheck() {
   let movingBirdieDetected = false;
   let cameraMotionSuppressed = false;
   let uncertainCallHeld = false;
-  let verifiedCallEligible = false;
+  let verifiedCallHeldForReview = false;
   let lineMarginDiagnosticsValid = false;
   let closeLineAutoScoreHeld = false;
   let weakFlightProofCallHeld = false;
@@ -11743,8 +11802,9 @@ function runVisionCheck() {
     state.ai.searchRegion = unreadySearch;
     state.ai.frameStats.temporalReady = true;
     smartCourtReadinessValid = Boolean(
-      readySmartCourt.canAutoScore &&
+      !readySmartCourt.canAutoScore &&
       readySmartCourt.score >= 74 &&
+      readySmartCourt.issues.some(issue => issue.includes("validation")) &&
       !notReadySmartCourt.canAutoScore &&
       notReadySmartCourt.issues.some(issue => issue.includes("temporal")) &&
       notReadySmartCourt.issues.some(issue => issue.includes("focused"))
@@ -11772,7 +11832,7 @@ function runVisionCheck() {
     };
     uncertainCallHeld = !shouldAutoScoreCall(marginalCall) &&
       callReviewTier(marginalCall).key === "review";
-    if (!uncertainCallHeld) failures.push("marginal call could auto-score");
+    if (!uncertainCallHeld) failures.push("marginal call was not held for review");
 
     const closeLineCall = {
       confidence: 0.96,
@@ -11849,9 +11909,10 @@ function runVisionCheck() {
         smartCourtScore: readySmartCourt.score
       }
     };
-    verifiedCallEligible = shouldAutoScoreCall(verifiedCall) &&
-      callReviewTier(verifiedCall).key === "verified";
-    if (!verifiedCallEligible) failures.push("verified call did not pass safety gates");
+    verifiedCallHeldForReview = !shouldAutoScoreCall(verifiedCall) &&
+      callReviewTier(verifiedCall).key === "verified" &&
+      reviewReason(verifiedCall).includes("Human review");
+    if (!verifiedCallHeldForReview) failures.push("experimental-pass call did not stay behind human review");
 
     const weakFlightCall = {
       confidence: 0.95,
@@ -11941,7 +12002,7 @@ function runVisionCheck() {
       validationTrustedSmartCourt.canAutoScore &&
       validationTrustedSmartCourt.checks.validationTrust.trusted
     );
-    if (!validationTrustGateValid) failures.push("validation trust did not block unsafe auto-score or restore trust after good samples");
+    if (!validationTrustGateValid) failures.push("validation trust did not distinguish weak and complete evidence");
 
     const noVideoProofSamples = Array.from({ length: 8 }, () => ({
       label: "birdieTracked",
@@ -12348,7 +12409,7 @@ function runVisionCheck() {
       wornTrustedSmartCourt.checks.conditionCoverage.wornRuffled === 2 &&
       !wornTrustedSmartCourt.checks.wornShuttleNeedsValidation
     );
-    if (!smartCourtWornConditionGateValid) failures.push("SmartCourt did not require worn/ruffled shuttle validation before auto-score");
+    if (!smartCourtWornConditionGateValid) failures.push("SmartCourt did not require worn/ruffled shuttle validation");
 
     reviewDecisionScoringCorrect =
       scoringTeamForCall({ isIn: true, lastHitter: 0 }) === 0 &&
@@ -13489,7 +13550,7 @@ function runVisionCheck() {
     reacquisitionPathProofValid,
     trajectoryShapeScoringValid,
     uncertainCallHeld,
-    verifiedCallEligible,
+    verifiedCallHeldForReview,
     lineMarginDiagnosticsValid,
     closeLineAutoScoreHeld,
     weakFlightProofCallHeld,
@@ -13605,7 +13666,7 @@ function registerAiLanding(candidate, source = "AI") {
   state.ai.stableSince = 0;
   state.ai.maxSpeed = 0;
   state.ai.missedFrames = 0;
-  setAiStatus(verdict.isIn ? "AI called in" : "AI called out", verdict.isIn ? "live" : "warn");
+  setAiStatus(verdict.isIn ? "Tracker suggests in" : "Tracker suggests out", verdict.isIn ? "live" : "warn");
   renderAiCall();
   drawOverlay(candidate);
   scheduleAfterEvidence(call.id);
@@ -13759,7 +13820,7 @@ function handleCandidate(candidate, now) {
   } else if (state.ai.wasMoving && candidate.speed < 0.08 && candidate.confidence > 0.42) {
     if (!state.ai.stableSince) state.ai.stableSince = now;
     if (!state.ai.review?.frameAnalysis && now - state.ai.stableSince > 650 && shouldDeclareTrackedLanding(candidate, now)) {
-      registerAiLanding(candidate, "AI tracked");
+      registerAiLanding(candidate, "Local tracker");
     }
   } else if (candidate.speed > 0.1) {
     state.ai.stableSince = 0;
@@ -13876,7 +13937,18 @@ function trackFrame(now) {
     drawOverlay();
   }
 
-  state.ai.animationId = requestAnimationFrame(trackFrame);
+  scheduleTrackFrame();
+}
+
+function scheduleTrackFrame() {
+  if (!state.ai.tracking) return;
+  if (typeof els.cameraFeed.requestVideoFrameCallback === "function") {
+    state.ai.animationKind = "video";
+    state.ai.animationId = els.cameraFeed.requestVideoFrameCallback(trackFrame);
+  } else {
+    state.ai.animationKind = "animation";
+    state.ai.animationId = requestAnimationFrame(trackFrame);
+  }
 }
 
 function startTracking() {
@@ -13891,14 +13963,21 @@ function startTracking() {
   resetAiMotion();
   setAiStatus(state.ai.birdieProfile ? "Tracking birdie" : "Finding birdie", "live");
   renderAiControls();
-  state.ai.animationId = requestAnimationFrame(trackFrame);
+  scheduleTrackFrame();
 }
 
 function stopTracking() {
   if (!hasAi) return;
   state.ai.tracking = false;
-  if (state.ai.animationId) cancelAnimationFrame(state.ai.animationId);
+  if (state.ai.animationId !== null) {
+    if (state.ai.animationKind === "video" && typeof els.cameraFeed.cancelVideoFrameCallback === "function") {
+      els.cameraFeed.cancelVideoFrameCallback(state.ai.animationId);
+    } else {
+      cancelAnimationFrame(state.ai.animationId);
+    }
+  }
   state.ai.animationId = null;
+  state.ai.animationKind = "none";
   setAiStatus("Paused", "idle");
   renderAiControls();
   updateBirdieReadout();
@@ -14208,6 +14287,7 @@ function dismissPendingAiCall() {
 
 function clearAiCall() {
   if (!hasAi) return;
+  cancelFrameReview();
   if (state.ai.lastCall && !state.ai.lastCall.applied) {
     cancelAiChallenge(state.ai.lastCall, "cleared");
   }
@@ -14292,6 +14372,7 @@ if (hasAi) {
   });
 
   els.startCamera.addEventListener("click", startCamera);
+  els.startDemoCamera.addEventListener("click", startDemoCamera);
   els.clipButton.addEventListener("keydown", event => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();

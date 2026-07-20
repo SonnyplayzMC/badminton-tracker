@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Badminton Video Analyzer</title>
+    <link rel="stylesheet" href="video-analyzer.css" />
+  </head>
+  <body class="analyzer-body">
+    <main class="analyzer-shell" data-video-analyzer>
+      <nav class="analyzer-topbar" aria-label="Page switching">
+        <a href="index.html">Scoreboard</a>
+        <a href="ai.html">Vision Lab</a>
+        <a href="analyze.html" aria-current="page">Video Analyzer</a>
+        <a href="rules.html">Rules</a>
+      </nav>
+
+      <header class="analyzer-hero">
+        <div>
+          <p class="analyzer-kicker">Offline computer vision</p>
+          <h1>Turn a rally video into inspectable shuttle candidates.</h1>
+          <p>Upload a clip, analyze every frame locally with Python and OpenCV, then scrub through timestamped trajectories. No video or frame is sent to an AI provider.</p>
+        </div>
+        <span class="local-badge">Local • free • experimental</span>
+      </header>
+
+      <div class="analyzer-grid">
+        <section class="analyzer-card" aria-labelledby="workspaceTitle">
+          <h2 id="workspaceTitle">Analysis workspace</h2>
+          <div class="upload-row">
+            <label class="video-file-label" for="analysisVideoFile">
+              <strong>Choose video</strong>
+              <span id="analysisFileName">No video selected</span>
+              <input id="analysisVideoFile" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v,video/x-msvideo,.avi,.m4v,.mkv,.mov,.mp4,.webm" />
+            </label>
+            <button class="analyzer-button" id="analyzeVideo" type="button" disabled>Analyze video</button>
+            <button class="analyzer-button secondary" id="cancelAnalysis" type="button" disabled>Cancel</button>
+          </div>
+
+          <div class="analysis-stage" id="analysisStage">
+            <video id="analysisVideo" controls playsinline muted></video>
+            <canvas id="analysisOverlay" aria-label="Candidate trajectory overlay"></canvas>
+            <div class="analysis-empty" id="analysisEmpty">
+              <strong>No clip loaded</strong>
+              <span>Fixed-tripod footage works best.</span>
+            </div>
+          </div>
+
+          <div class="status-block" aria-live="polite">
+            <div class="status-line">
+              <strong id="analysisStatus">Choose a clip</strong>
+              <span id="analysisProgressLabel">0%</span>
+            </div>
+            <div class="progress-row">
+              <progress id="analysisProgress" max="1" value="0"></progress>
+            </div>
+            <span id="analysisStatusDetail">MP4, MOV, WebM, MKV, M4V, and AVI are accepted.</span>
+          </div>
+        </section>
+
+        <aside class="analyzer-card analyzer-side" aria-labelledby="evidenceTitle">
+          <h2 id="evidenceTitle">What came back</h2>
+          <div class="metric-grid">
+            <div class="metric"><span>Engine</span><strong id="analysisEngine">--</strong></div>
+            <div class="metric"><span>Tracks</span><strong id="analysisTrackCount">0</strong></div>
+            <div class="metric"><span>Observed points</span><strong id="analysisPointCount">0</strong></div>
+            <div class="metric"><span>Processing</span><strong id="analysisProcessingSpeed">--</strong></div>
+          </div>
+          <div class="explain-card">
+            <strong>Current engine: motion-v1</strong>
+            <p>This free baseline looks for small bright regions that move, then links consistent candidates across frames. It is a measurable fallback—not yet the research TrackNetV3 model.</p>
+          </div>
+          <p id="analysisVideoFacts">Load and analyze a clip to inspect source resolution and processing speed.</p>
+          <h3>Warnings</h3>
+          <ul class="warning-list" id="analysisWarnings"><li>Results have not been generated.</li></ul>
+        </aside>
+
+        <section class="analyzer-card results-card" aria-labelledby="tracksTitle">
+          <div class="results-head">
+            <div>
+              <p class="analyzer-kicker">Evidence, not automatic scoring</p>
+              <h2 id="tracksTitle">Candidate tracks</h2>
+            </div>
+            <button class="analyzer-button secondary" id="exportAnalysis" type="button" disabled>Export JSON</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Track</th><th>Points</th><th>Quality</th><th>Starts</th><th>Ends</th></tr></thead>
+              <tbody id="analysisTrackRows"><tr><td colspan="5">No tracks yet.</td></tr></tbody>
+            </table>
+          </div>
+          <p class="fine-print">Quality measures internal temporal consistency; it is not calibrated probability that the object is a shuttle. Automatic scoring remains disabled until held-out real-video evaluation passes.</p>
+        </section>
+      </div>
+    </main>
+    <script src="video-analyzer.js"></script>
+  </body>
+</html>
